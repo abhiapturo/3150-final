@@ -29,7 +29,7 @@ enum class GameState
     GameOver
 };
 
-// Return the neighboring tile in the given direction.
+// Return the neighboring tile in the given direction
 GridPosition GetNextPosition(
     GridPosition position,
     Direction direction)
@@ -59,7 +59,7 @@ GridPosition GetNextPosition(
     return position;
 }
 
-// Check boundaries before accessing the destination tile.
+// Check boundaries before accessing the destination tile
 bool CanMove(
     const std::vector<std::string>& maze,
     GridPosition position,
@@ -175,7 +175,7 @@ void DrawSword(float x, float y, float size)
         leather
     );
 
-    // Blade shaft: left/top corner, then right/bottom corner.
+    // Blade shaft: left/top corner, then right/bottom corner
     al_draw_filled_rectangle(
         x - 3.0f*s, y - 9.0f*s,
         x + 3.0f*s, y + 3.0f*s,
@@ -271,7 +271,7 @@ void DrawKnight(float x, float y, float size, bool powered)
         al_map_rgb(45, 90, 180)
     );
 
-    // Visible sword while powered.
+    // Visible sword while powered
     if (powered)
     {
         DrawSword(x + 10*s, y, size * 0.65f);
@@ -341,7 +341,7 @@ void DrawMonster(
 
     if (frightened)
     {
-        // Open mouth while fleeing.
+        // Open mouth while fleeing
         al_draw_filled_circle(
             x, y + 5*s, 3*s,
             al_map_rgb(25, 25, 40)
@@ -364,37 +364,37 @@ void DrawStoneWall(float x, float y, float size, int row)
     const float edge = size * (3.0f / 32.0f);
     const float centerY = y + size / 2.0f;
 
-    // Main stone surface.
+    // Main stone surface
     al_draw_filled_rectangle(
         x, y, x + size, y + size,
         al_map_rgb(128, 125, 118)
     );
 
-    // Top highlight.
+    // Top highlight
     al_draw_filled_rectangle(
         x, y, x + size, y + edge,
         al_map_rgb(172, 169, 162)
     );
 
-    // Left highlight.
+    // Left highlight
     al_draw_filled_rectangle(
         x, y, x + edge, y + size,
         al_map_rgb(160, 157, 150)
     );
 
-    // Bottom shadow.
+    // Bottom shadow
     al_draw_filled_rectangle(
         x, y + size - edge, x + size, y + size,
         al_map_rgb(76, 74, 70)
     );
 
-    // Right shadow.
+    // Right shadow
     al_draw_filled_rectangle(
         x + size - edge, y, x + size, y + size,
         al_map_rgb(84, 82, 78)
     );
 
-    // Horizontal mortar line.
+    // Horizontal mortar line
     al_draw_line(
         x + edge, centerY,
         x + size - edge, centerY,
@@ -402,7 +402,7 @@ void DrawStoneWall(float x, float y, float size, int row)
         1.5f
     );
 
-    // Alternate the upper vertical joint by row.
+    // Alternate the upper vertical joint by row
     const float jointX =
         x + size * (row % 2 == 0 ? 0.35f : 0.65f);
 
@@ -414,10 +414,56 @@ void DrawStoneWall(float x, float y, float size, int row)
     );
 }
 
+void DrawMedievalPanel(float x, float y, float width, float height)
+{
+    // Dark wooden background
+    al_draw_filled_rectangle(
+        x, y, x + width, y + height,
+        al_map_rgb(48, 31, 24)
+    );
+
+    // Horizontal wood grain
+    for (float lineY = y + 10; lineY < y + height - 4; lineY += 12)
+    {
+        al_draw_line(
+            x + 5, lineY,
+            x + width - 5, lineY,
+            al_map_rgb(62, 40, 29),
+            1.0f
+        );
+    }
+
+    // Outer gold border
+    al_draw_rectangle(
+        x + 2, y + 2,
+        x + width - 2, y + height - 2,
+        al_map_rgb(190, 145, 55),
+        3.0f
+    );
+
+    // Inner border
+    al_draw_rectangle(
+        x + 6, y + 6,
+        x + width - 6, y + height - 6,
+        al_map_rgb(110, 77, 35),
+        1.0f
+    );
+
+    // Gold corner rivets
+    const ALLEGRO_COLOR gold = al_map_rgb(225, 180, 75);
+
+    al_draw_filled_circle(x + 10, y + 10, 2, gold);
+    al_draw_filled_circle(x + width - 10, y + 10, 2, gold);
+    al_draw_filled_circle(x + 10, y + height - 10, 2, gold);
+    al_draw_filled_circle(
+        x + width - 10, y + height - 10, 2, gold
+    );
+}
+
 int main()
 {
     constexpr int TILE_SIZE = 32;
-    constexpr int HUD_HEIGHT = 48;
+    constexpr int HUD_HEIGHT = 72;
 
     std::vector<std::string> maze = {
     "#####################",
@@ -1014,101 +1060,189 @@ int main()
             const float hudY = mazeRows * TILE_SIZE;
             const float windowWidth = mazeCols * TILE_SIZE;
 
-            al_draw_filled_rectangle(
+            const ALLEGRO_COLOR parchment = al_map_rgb(235, 220, 180);
+            const ALLEGRO_COLOR gold = al_map_rgb(225, 180, 75);
+
+            DrawMedievalPanel(0, hudY, windowWidth, HUD_HEIGHT);
+
+            // first row
+            al_draw_textf(
+                font, gold,
+                20, hudY + 17,
                 0,
-                hudY,
-                windowWidth,
-                hudY + HUD_HEIGHT,
-                al_map_rgb(20, 20, 30)
+                "TREASURE: %d",
+                score
             );
 
             al_draw_textf(
-                font,
-                al_map_rgb(255, 255, 255),
-                10,
-                hudY + 10,
-                0,
-                "Score: %d  Lives: %d",
-                score,
+                font, parchment,
+                windowWidth / 2.0f, hudY + 17,
+                ALLEGRO_ALIGN_CENTER,
+                "LIVES: %d",
                 lives
             );
 
             al_draw_textf(
-                font,
-                al_map_rgb(255, 255, 255),
-                windowWidth - 10,
-                hudY + 10,
+                font, parchment,
+                windowWidth - 20, hudY + 17,
                 ALLEGRO_ALIGN_RIGHT,
-                "Pellets: %d",
+                "ITEMS LEFT: %d",
                 pelletsRemaining
             );
 
+            // second
             if (gameState == GameState::Playing && frightenedTicks > 0){
                 al_draw_textf(
-                    font,
-                    al_map_rgb(120, 170, 255),
-                    10,
-                    hudY + 28,
+                    font, gold,
+                    20, hudY + 30,
                     0,
-                    "Power: %.1f seconds",
+                    "ENCHANTED SWORD: %.1fs",
                     frightenedTicks / 60.0
+                );
+
+                const float barX = 20;
+                const float barY = hudY + 53;
+                const float barWidth = windowWidth - 40;
+
+                const float fraction = static_cast<float>(frightenedTicks) / FRIGHTENED_DURATION_TICKS;
+
+                al_draw_filled_rectangle(
+                    barX, barY,
+                    barX + barWidth, barY + 6,
+                    al_map_rgb(25, 19, 17)
+                );
+
+                al_draw_filled_rectangle(
+                    barX, barY,
+                    barX + barWidth * fraction, barY + 6,
+                    gold
+                );
+            }
+            else
+            {
+                al_draw_text(
+                    font, parchment,
+                    windowWidth / 2.0f, hudY + 43,
+                    ALLEGRO_ALIGN_CENTER,
+                    "Claim your treasure and survive!"
                 );
             }
 
             if (gameState != GameState::Playing){
+                const float mazeHeight = mazeRows * TILE_SIZE;
+
+                const float panelWidth = windowWidth - 64;
+                const float panelHeight = 250;
+
+                const float panelX = (windowWidth - panelWidth) / 2.0f;
+                const float panelY = (mazeHeight - panelHeight) / 2.0f;
                 const float centerX = windowWidth / 2.0f;
-                const float centerY = mazeRows * TILE_SIZE / 2.0f;
+
+                DrawMedievalPanel(
+                    panelX, panelY,
+                    panelWidth, panelHeight
+                );
+
+                const float shieldY = panelY + 37;
 
                 al_draw_filled_rectangle(
-                    20,
-                    centerY - 45,
-                    windowWidth - 20,
-                    centerY + 45,
-                    al_map_rgb(15, 15, 25)
+                    centerX - 18, shieldY - 15,
+                    centerX + 18, shieldY + 8,
+                    al_map_rgb(120, 30, 40)
+                );
+
+                al_draw_filled_triangle(
+                    centerX - 18, shieldY + 8,
+                    centerX + 18, shieldY + 8,
+                    centerX, shieldY + 28,
+                    al_map_rgb(120, 30, 40)
+                );
+
+                al_draw_filled_rectangle(
+                    centerX - 2, shieldY - 10,
+                    centerX + 2, shieldY + 17,
+                    gold
+                );
+
+                al_draw_filled_rectangle(
+                    centerX - 11, shieldY - 2,
+                    centerX + 11, shieldY + 2,
+                    gold
                 );
 
                 const char* title = "";
-                const char* instruction = "";
+                const char* message = "";
+                const char* action = "";
 
                 if (gameState == GameState::Start){
-                    title = "PACMAN";
-                    instruction = "Press ENTER to start";
+                    title = "PAC-KNIGHT";
+                    message = "Claim your earned treasure";
+                    action = "Press ENTER to begin your conquest";
                 }
                 else if (gameState == GameState::Won){
-                    title = "YOU WIN!";
-                    instruction = "Press R to restart";
+                    title = "YOU HAVE CLAIMED YOUR TREASURE";
+                    message= "You have fulfilled your conquest.";
+                    action = "Press R to embark once more";
                 }
-                else
-                {
-                    title = "GAME OVER!";
-                    instruction = "Press R to restart";
+                else {
+                    title = "THE KNIGHT HAS FALLEN";
+                    message = "Your duty shall not conclude here...";
+                    action = "Press R to get back up";
                 }
 
+                // Title
                 al_draw_text(
-                    font,
-                    al_map_rgb(255, 230, 0),
-                    centerX,
-                    centerY - 30,
+                    font, gold,
+                    centerX, panelY + 82,
                     ALLEGRO_ALIGN_CENTER,
                     title
                 );
 
-                al_draw_text(
-                    font,
-                    al_map_rgb(255, 255, 255),
-                    centerX,
-                    centerY,
-                    ALLEGRO_ALIGN_CENTER,
-                    instruction
+                // diveder
+                al_draw_line(
+                    panelX + 30, panelY + 104,
+                    panelX + panelWidth - 30, panelY + 104,
+                    al_map_rgb(150, 110, 45),
+                    2.0f
                 );
 
                 al_draw_text(
-                    font,
-                    al_map_rgb(180, 180, 180),
-                    centerX,
-                    centerY + 20,
+                    font, parchment,
+                    centerX, panelY + 121,
                     ALLEGRO_ALIGN_CENTER,
-                    "Escape to exit"
+                    message
+                );
+
+                if (gameState == GameState::Start){
+                    al_draw_text(
+                        font, parchment,
+                        centerX, panelY + 145,
+                        ALLEGRO_ALIGN_CENTER,
+                        "Arrow keys to move. Swords give your adversary fear."
+                    );
+                }
+                else {
+                    al_draw_textf(
+                        font, gold,
+                        centerX, panelY + 145,
+                        ALLEGRO_ALIGN_CENTER,
+                        "TREASURE EARNED: %d",
+                        score
+                    );
+                }
+
+                al_draw_text(
+                    font, parchment,
+                    centerX, panelY  +183,
+                    ALLEGRO_ALIGN_CENTER,
+                    action
+                );
+
+                al_draw_text(
+                    font, al_map_rgb(180, 160, 125),
+                    centerX, panelY + 211,
+                    ALLEGRO_ALIGN_CENTER,
+                    "ESC to conclude your conquest"
                 );
             }
 
@@ -1117,7 +1251,7 @@ int main()
         }
     }
 
-    // Clean up.
+    // Clean up
     al_stop_timer(timer);
     al_destroy_font(font);
     al_destroy_event_queue(eventQueue);
