@@ -1,5 +1,8 @@
 #include <allegro5/allegro.h>
 #include <allegro5/allegro_primitives.h>
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -11,6 +14,78 @@ struct GridPosition {
     int row;
     int col;
 };
+
+// Pixel positions drive rendering and contact checks
+struct PixelPosition {
+    float x = 0.0f;
+    float y = 0.0f;
+};
+
+struct TileMotion {
+    PixelPosition pixel;
+    PixelPosition frameStart;
+    GridPosition destination{0, 0};
+    bool moving = false;
+};
+
+PixelPosition TileCenter(GridPosition tile, float tileSize)
+{
+    return {(tile.col + 0.5f) * tileSize,
+            (tile.row + 0.5f) * tileSize};
+}
+
+void ResetMotion(TileMotion& motion, GridPosition tile, float tileSize)
+{
+    motion.pixel = TileCenter(tile, tileSize);
+    motion.frameStart = motion.pixel;
+    motion.destination = tile;
+    motion.moving = false;
+}
+
+void BeginMove(TileMotion& motion, GridPosition destination)
+{
+    motion.destination = destination;
+    motion.moving = true;
+}
+
+// Returns true only on arrival
+bool AdvanceMotion(TileMotion& motion, GridPosition& tile,
+                   float pixelsPerTick, float tileSize)
+{
+    if (!motion.moving || pixelsPerTick <= 0.0f) return false;
+    const PixelPosition target = TileCenter(motion.destination, tileSize);
+    const float dx = target.x - motion.pixel.x;
+    const float dy = target.y - motion.pixel.y;
+    const float distance = std::sqrt(dx * dx + dy * dy);
+    if (distance <= pixelsPerTick + 0.0001f) {
+        motion.pixel = target;
+        tile = motion.destination;
+        motion.moving = false;
+        return true;
+    }
+    motion.pixel.x += dx / distance * pixelsPerTick;
+    motion.pixel.y += dy / distance * pixelsPerTick;
+    return false;
+}
+
+bool MotionTouches(const TileMotion& a, const TileMotion& b,
+                   float combinedRadius, bool swept)
+{
+    const float ex = a.pixel.x - b.pixel.x;
+    const float ey = a.pixel.y - b.pixel.y;
+    if (!swept) return ex * ex + ey * ey <= combinedRadius * combinedRadius;
+    const float sx = a.frameStart.x - b.frameStart.x;
+    const float sy = a.frameStart.y - b.frameStart.y;
+    const float vx = ex - sx;
+    const float vy = ey - sy;
+    const float lengthSquared = vx * vx + vy * vy;
+    const float t = lengthSquared > 0.0f
+        ? std::clamp(-(sx * vx + sy * vy) / lengthSquared, 0.0f, 1.0f)
+        : 0.0f;
+    const float x = sx + vx * t;
+    const float y = sy + vy * t;
+    return x * x + y * y <= combinedRadius * combinedRadius;
+}
 
 enum class Direction
 {
@@ -103,6 +178,7 @@ struct Ghost {
     GhostPersonality personality;
     int movementCooldown = 0;
     int respawnTicks = 0;
+    TileMotion motion{};
 };
 
 int manhattanDistance(GridPosition a, GridPosition b) {
@@ -175,14 +251,14 @@ void DrawSword(float x, float y, float size)
         leather
     );
 
-    // Blade shaft: left/top corner, then right/bottom corner
+    // Blade shaft
     al_draw_filled_rectangle(
         x - 3.0f*s, y - 9.0f*s,
         x + 3.0f*s, y + 3.0f*s,
         silver
     );
 
-    // Pointed tip
+    // Blade tip
     al_draw_filled_triangle(
         x - 3.0f*s, y - 9.0f*s,
         x + 3.0f*s, y - 9.0f*s,
@@ -190,14 +266,13 @@ void DrawSword(float x, float y, float size)
         silver
     );
 
-    // Bright strip down the center of the blade
     al_draw_filled_rectangle(
         x - 0.8f*s, y - 9.0f*s,
         x + 0.8f*s, y + 2.0f*s,
         highlight
     );
 
-    // Crossguard, drawn over the blade and handle
+    // Crossguard
     al_draw_filled_rectangle(
         x - 7.0f*s, y + 2.0f*s,
         x + 7.0f*s, y + 5.0f*s,
@@ -566,11 +641,14 @@ int main()
     // The original spawn position should remain unchanged
     GridPosition playerPosition = playerSpawn;
     GridPosition playerDirection{0, 1};
+    TileMotion playerMotion;
+    ResetMotion(playerMotion, playerSpawn, TILE_SIZE);
+    bool playerPaused = false;
 
     Direction currentDirection = Direction::None;
     Direction requestedDirection = Direction::None;
 
-    // Minimum number of ticks between moves
+    // Number of timer ticks to traverse one tile
     constexpr int MOVE_DELAY_TICKS = 8;
     int movementCooldown = 0;
 
@@ -638,9 +716,15 @@ int main()
         {ghostSpawns[3], ghostSpawns[3], ghostSpawns[3], al_map_rgb(255, 165, 0),   GhostPersonality::Orange,  0}
     };
 
+    for (Ghost& ghost : ghosts) {
+        ResetMotion(ghost.motion, ghost.position, TILE_SIZE);
+    }
+
     auto resetPositions = [&]()
     {
         playerPosition = playerSpawn;
+        ResetMotion(playerMotion, playerSpawn, TILE_SIZE);
+        playerPaused = false;
         playerDirection = {0, 1};
 
         currentDirection = Direction::None;
@@ -651,6 +735,7 @@ int main()
 
         for (Ghost& ghost : ghosts){
             ghost.position = ghost.spawnPosition;
+            ResetMotion(ghost.motion, ghost.spawnPosition, TILE_SIZE);
             ghost.previousPosition = ghost.spawnPosition;
             ghost.movementCooldown = GHOST_MOVE_DELAY_TICKS;
             ghost.respawnTicks = 0;
@@ -671,15 +756,14 @@ int main()
             : GameState::Playing;
     };
 
-    auto resolveCollisions = [&]() -> bool {
+    auto resolveCollisions = [&](bool swept = false) -> bool {
         for (Ghost& ghost : ghosts){
             if (ghost.respawnTicks > 0){
                 continue;
             }
 
-            const bool touching = 
-                playerPosition.row == ghost.position.row &&
-                playerPosition.col == ghost.position.col;
+            const bool touching = MotionTouches(
+                playerMotion, ghost.motion, TILE_SIZE * 0.60f, swept);
 
             if (!touching){
                 continue;
@@ -689,6 +773,7 @@ int main()
                 score += GHOST_POINTS;
 
                 ghost.position = ghost.spawnPosition;
+            ResetMotion(ghost.motion, ghost.spawnPosition, TILE_SIZE);
                 ghost.previousPosition = ghost.spawnPosition;
                 ghost.movementCooldown = GHOST_MOVE_DELAY_TICKS;
                 ghost.respawnTicks = GHOST_RESPAWN_TICKS;
@@ -801,18 +886,22 @@ int main()
                     switch (key)
                     {
                         case ALLEGRO_KEY_UP:
+                            playerPaused = false;
                             requestedDirection = Direction::Up;
                             break;
                         
                         case ALLEGRO_KEY_DOWN:
+                            playerPaused = false;
                             requestedDirection = Direction::Down;
                             break;
 
                         case ALLEGRO_KEY_LEFT:
+                            playerPaused = false;
                             requestedDirection = Direction::Left;
                             break;
 
                         case ALLEGRO_KEY_RIGHT:
+                            playerPaused = false;
                             requestedDirection = Direction::Right;
                             break;
                     }
@@ -824,7 +913,8 @@ int main()
 
 
             case ALLEGRO_EVENT_DISPLAY_SWITCH_OUT:
-                // Avoid stuck keys when switching to another window
+                // Freeze the knight at its current pixel position until an arrow is pressed.
+                playerPaused = true;
                 currentDirection = Direction::None;
                 requestedDirection = Direction::None;
                 movementCooldown = 0;
@@ -852,42 +942,45 @@ int main()
                     break;
                 }
 
-                if (movementCooldown > 0){
-                    --movementCooldown;
+                playerMotion.frameStart = playerMotion.pixel;
+                for (Ghost& ghost : ghosts) {
+                    ghost.motion.frameStart = ghost.motion.pixel;
                 }
 
-                if (movementCooldown == 0){
-                    if (CanMove(maze, playerPosition, requestedDirection)){
-                        currentDirection = requestedDirection;
-                        requestedDirection = Direction::None;
+                bool playerArrived = false;
+                if (!playerPaused) {
+                    if (movementCooldown > 0) --movementCooldown;
+                    if (movementCooldown == 0) {
+                        // A queued turn may be accepted only at a tile center
+                        if (!playerMotion.moving) {
+                            if (CanMove(maze, playerPosition, requestedDirection)) {
+                                currentDirection = requestedDirection;
+                                requestedDirection = Direction::None;
+                            }
+                            if (CanMove(maze, playerPosition, currentDirection)) {
+                                const GridPosition next = GetNextPosition(
+                                    playerPosition, currentDirection);
+                                playerDirection = {next.row - playerPosition.row,
+                                                   next.col - playerPosition.col};
+                                BeginMove(playerMotion, next);
+                            }
+                        }
+                        playerArrived = AdvanceMotion(
+                            playerMotion, playerPosition,
+                            static_cast<float>(TILE_SIZE) / MOVE_DELAY_TICKS,
+                            TILE_SIZE);
                     }
+                }
 
-                    if (CanMove(maze, playerPosition, currentDirection)){
-                        const GridPosition nextPosition = GetNextPosition(playerPosition, currentDirection);
-
-                        playerDirection = {
-                            nextPosition.row - playerPosition.row,
-                            nextPosition.col - playerPosition.col
-                        };
-
-                        playerPosition = nextPosition;
-                        movementCooldown = MOVE_DELAY_TICKS;
-
-                        char& tile = maze[playerPosition.row][playerPosition.col];
-
-                        if (tile == '.'){
-                            tile = ' ';
-                            score += PELLET_POINTS;
-                            --pelletsRemaining;
-                        }
-                        else if (tile == 'O'){
-                            tile = ' ';
-                            score += POWER_PELLET_POINTS;
-                            --pelletsRemaining;
-
-                            // Another power pellet should refresh the frightened durection
-                            frightenedTicks = FRIGHTENED_DURATION_TICKS;
-                        }
+                // Items are collected on arrival, not when a move starts
+                if (playerArrived) {
+                    char& tile = maze[playerPosition.row][playerPosition.col];
+                    if (tile == '.' || tile == 'O') {
+                        const bool sword = tile == 'O';
+                        tile = ' ';
+                        score += sword ? POWER_PELLET_POINTS : PELLET_POINTS;
+                        --pelletsRemaining;
+                        if (sword) frightenedTicks = FRIGHTENED_DURATION_TICKS;
                     }
                 }
 
@@ -895,10 +988,6 @@ int main()
                     gameState = GameState::Won;
                     currentDirection = Direction::None;
                     requestedDirection = Direction::None;
-                    break;
-                }
-
-                if (resolveCollisions()){
                     break;
                 }
 
@@ -915,74 +1004,82 @@ int main()
                         continue;
                     }
 
-                    const GridPosition directions[4] = {
-                        {-1, 0},
-                        {1, 0},
-                        {0, -1},
-                        {0, 1}
-                    };
-
                     const bool frightened = frightenedTicks > 0;
-
-                    const GridPosition targetTile = frightened
-                        ? playerPosition
-                        : getGhostTarget(ghost, playerPosition, playerDirection);
-                    
-                    GridPosition bestMove = ghost.position;
-                    int bestDistance = 0;
-                    bool foundMove = false;
-
-                    for (const GridPosition& direction : directions){
-                        const GridPosition candidate {
-                            ghost.position.row + direction.row,
-                            ghost.position.col + direction.col
+                    if (!ghost.motion.moving) {
+                        const GridPosition directions[4] = {
+                            {-1, 0},
+                            {1, 0},
+                            {0, -1},
+                            {0, 1}
                         };
 
-                        const bool insideMaze = 
-                            candidate.row >= 0 && candidate.row < mazeRows &&
-                            candidate.col >= 0 && candidate.col < mazeCols;
 
-                        if (!insideMaze || maze[candidate.row][candidate.col] == '#'){
-                            continue;
+
+                        const GridPosition targetTile = frightened
+                            ? playerPosition
+                            : getGhostTarget(ghost, playerPosition, playerDirection);
+                    
+                        GridPosition bestMove = ghost.position;
+                        int bestDistance = 0;
+                        bool foundMove = false;
+
+                        for (const GridPosition& direction : directions){
+                            const GridPosition candidate {
+                                ghost.position.row + direction.row,
+                                ghost.position.col + direction.col
+                            };
+
+                            const bool insideMaze = 
+                                candidate.row >= 0 && candidate.row < mazeRows &&
+                                candidate.col >= 0 && candidate.col < mazeCols;
+
+                            if (!insideMaze || maze[candidate.row][candidate.col] == '#'){
+                                continue;
+                            }
+
+                            const bool backtracking =
+                                candidate.row == ghost.previousPosition.row &&
+                                candidate.col == ghost.previousPosition.col;
+
+                            if (backtracking){
+                                continue;
+                            }
+
+                            const int distance = manhattanDistance(candidate, targetTile);
+
+                            const bool betterMove = !foundMove || (frightened && distance > bestDistance) || (!frightened && distance < bestDistance);
+
+                            if (betterMove){
+                                bestMove = candidate;
+                                bestDistance = distance;
+                                foundMove = true;
+                            }
                         }
 
-                        const bool backtracking =
-                            candidate.row == ghost.previousPosition.row &&
-                            candidate.col == ghost.previousPosition.col;
-
-                        if (backtracking){
-                            continue;
+                        if (!foundMove){
+                            bestMove = ghost.previousPosition;
                         }
 
-                        const int distance = manhattanDistance(candidate, targetTile);
-
-                        const bool betterMove = !foundMove || (frightened && distance > bestDistance) || (!frightened && distance < bestDistance);
-
-                        if (betterMove){
-                            bestMove = candidate;
-                            bestDistance = distance;
-                            foundMove = true;
+                        if (bestMove.row != ghost.position.row ||
+                            bestMove.col != ghost.position.col) {
+                            BeginMove(ghost.motion, bestMove);
                         }
+                    } // Direction selection only at a tile center
+
+                    const GridPosition departure = ghost.position;
+                    const float speed = static_cast<float>(TILE_SIZE) /
+                        (GHOST_MOVE_DELAY_TICKS * (frightened ? 2.0f : 1.0f));
+                    if (AdvanceMotion(ghost.motion, ghost.position, speed, TILE_SIZE)) {
+                        ghost.previousPosition = departure;
                     }
-
-                    if (!foundMove){
-                        bestMove = ghost.previousPosition;
-                    }
-
-                    ghost.previousPosition = ghost.position;
-                    ghost.position = bestMove;
-
-                    ghost.movementCooldown = frightened
-                        ? GHOST_MOVE_DELAY_TICKS * 2
-                        : GHOST_MOVE_DELAY_TICKS;
                 }
 
-                resolveCollisions();
+                resolveCollisions(true);
                 break;
             }
         }
 
-        // Draw once pending events have been processed.
+        // Draw once pending events have been processed
         if (running && redraw && al_is_event_queue_empty(eventQueue))
         {
             // Clears the previous frame
@@ -1021,9 +1118,9 @@ int main()
                 }
             }
 
-            const float playerX = playerPosition.col * TILE_SIZE + TILE_SIZE / 2.0f;
+            const float playerX = playerMotion.pixel.x;
 
-            const float playerY = playerPosition.row * TILE_SIZE + TILE_SIZE / 2.0f;
+            const float playerY = playerMotion.pixel.y;
 
             // Draw the Knight character
             DrawKnight(
@@ -1034,8 +1131,8 @@ int main()
             );
 
             for (const Ghost& ghost : ghosts) {
-                const float ghostX = ghost.position.col * TILE_SIZE + TILE_SIZE / 2.0f;
-                const float ghostY = ghost.position.row * TILE_SIZE + TILE_SIZE / 2.0f;
+                const float ghostX = ghost.motion.pixel.x;
+                const float ghostY = ghost.motion.pixel.y;
 
                 const bool inactive = ghost.respawnTicks > 0;
                 const bool frightened = frightenedTicks > 0 && !inactive;
