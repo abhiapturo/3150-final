@@ -150,6 +150,9 @@ int main()
     int playerSpawnCount = 0;
     int pelletsRemaining = 0;
 
+    int score = 0;
+    constexpr int PELLET_POINTS = 10;
+
     for (int row = 0; row < mazeRows; ++row){
         for (int col = 0; col < mazeCols; ++col){
             char& tile = maze[row][col];
@@ -368,6 +371,16 @@ int main()
 
                         playerPosition = nextPosition;
                         movementCooldown = MOVE_DELAY_TICKS;
+
+                        char& tile = maze[playerPosition.row][playerPosition.col];
+
+                        if (tile == '.'){
+                            tile = ' ';
+                            score += PELLET_POINTS;
+                            --pelletsRemaining;
+
+                            std::cout << "Score: " << score << " | Pellets remaining: " << pelletsRemaining << "\n";
+                        }
                     }
                 }
 
