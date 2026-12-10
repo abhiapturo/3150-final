@@ -5,7 +5,6 @@
 #include <vector>
 #include <allegro5/allegro_audio.h>
 #include <allegro5/allegro_acodec.h>
-#include <allegro5/allegro_font.h>
 
 struct GridPosition {
     int row;
@@ -82,7 +81,9 @@ bool CanMove(
 
 enum class GhostPersonality {
     Red,
-    Pink
+    Pink,
+    Cyan,
+    Orange
 };
 
 struct Ghost {
@@ -115,10 +116,42 @@ GridPosition getGhostTarget(
     return playerPosition;
 }
 
+GridPosition getExtendedGhostTarget(
+    const Ghost& ghost,
+    const Ghost& redGhost,
+    GridPosition playerPosition,
+    GridPosition playerDirection,
+    int mazeRows
+) {
+    if (ghost.personality == GhostPersonality::Cyan) {
+        // Pivot 2 tiles ahead of Pacman, then reflect it through the red ghost:
+        // the target is the red-to-pivot line, doubled in length
+        const int pivotRow = playerPosition.row + playerDirection.row * 2;
+        const int pivotCol = playerPosition.col + playerDirection.col * 2;
+
+        return {
+            pivotRow + (pivotRow - redGhost.position.row),
+            pivotCol + (pivotCol - redGhost.position.col)
+        };
+    }
+
+    if (ghost.personality == GhostPersonality::Orange) {
+        // Chase from far away; retreat to the bottom-left corner within 8 tiles
+        const int dRow = playerPosition.row - ghost.position.row;
+        const int dCol = playerPosition.col - ghost.position.col;
+
+        if (dRow * dRow + dCol * dCol > 8 * 8) {
+            return playerPosition;
+        }
+        return {mazeRows - 2, 1};
+    }
+
+    return getGhostTarget(ghost, playerPosition, playerDirection);
+}
+
 int main()
 {
     constexpr int TILE_SIZE = 32;
-    constexpr int HUD_HEIGHT = 48;
 
     std::vector<std::string> maze = {
     "###############",
@@ -128,7 +161,7 @@ int main()
     "#.###.#.#.###.#",
     "#.....#.#.....#",
     "###.#.....#.###",
-    "#...#.G.G.#...#",
+    "#...#GGGG.#...#",
     "#.###.###.###.#",
     "#.............#",
     "###############"
@@ -152,9 +185,6 @@ int main()
     int playerSpawnCount = 0;
     int pelletsRemaining = 0;
 
-    int score = 0;
-    constexpr int PELLET_POINTS = 10;
-
     for (int row = 0; row < mazeRows; ++row){
         for (int col = 0; col < mazeCols; ++col){
             char& tile = maze[row][col];
@@ -175,8 +205,8 @@ int main()
         }
     }
 
-    if (playerSpawnCount != 1 || ghostSpawns.size() < 2){
-        std::cerr << "Maze needs exactly one player spawn and at least two ghost spawns";
+    if (playerSpawnCount != 1 || ghostSpawns.size() < 4){
+        std::cerr << "Maze needs exactly one player spawn and at least four ghost spawns";
         return -1;
     }
 
@@ -262,11 +292,13 @@ int main()
 
     std::vector<Ghost> ghosts = {
         {ghostSpawns[0], ghostSpawns[0], ghostSpawns[0], al_map_rgb(255, 40, 40),   GhostPersonality::Red, 0},
-        {ghostSpawns[1], ghostSpawns[1], ghostSpawns[1], al_map_rgb(255, 184, 255), GhostPersonality::Pink,  0}
+        {ghostSpawns[1], ghostSpawns[1], ghostSpawns[1], al_map_rgb(255, 184, 255), GhostPersonality::Pink,  0},
+        {ghostSpawns[2], ghostSpawns[2], ghostSpawns[2], al_map_rgb(0, 255, 255),   GhostPersonality::Cyan,    0},
+        {ghostSpawns[3], ghostSpawns[3], ghostSpawns[3], al_map_rgb(255, 165, 0),   GhostPersonality::Orange,  0}
     };
 
     // Create window, timer, queue
-    ALLEGRO_DISPLAY* display = al_create_display(mazeCols * TILE_SIZE, mazeRows * TILE_SIZE + HUD_HEIGHT);
+    ALLEGRO_DISPLAY* display = al_create_display(mazeCols * TILE_SIZE, mazeRows * TILE_SIZE);
     ALLEGRO_TIMER* timer = al_create_timer(1.0 / 60.0);
     ALLEGRO_EVENT_QUEUE* eventQueue = al_create_event_queue();
 
@@ -279,27 +311,6 @@ int main()
         if (display) al_destroy_display(display);
 
         al_uninstall_system();
-        return 1;
-    }
-
-    al_init_font_addon();
-
-    ALLEGRO_FONT* font = al_create_builtin_font();
-
-    if(!font)
-    {
-        std::cerr << "Font failed to load!\n";
-
-        if (bgm) al_destroy_audio_stream(bgm);
-        al_destroy_event_queue(eventQueue);
-        al_destroy_timer(timer);
-        al_destroy_display(display);
-
-        al_uninstall_audio();
-        al_shutdown_font_addon();
-        al_shutdown_primitives_addon();
-        al_uninstall_system();
-
         return 1;
     }
 
@@ -318,7 +329,7 @@ int main()
     // Track game state and which keys are held
     bool running = true;
     bool redraw = true;
-    bool won = (pelletsRemaining == 0);
+    bool keys[ALLEGRO_KEY_MAX] = {};
 
     // Timer events begin only after this call
     al_start_timer(timer);
@@ -372,13 +383,6 @@ int main()
 
             case ALLEGRO_EVENT_TIMER:
             {
-
-                if (won)
-                {
-                    redraw = true;
-                    break;
-                }
-
                 if (movementCooldown > 0){
                     --movementCooldown;
                 }
@@ -392,36 +396,11 @@ int main()
                     }
 
                     if (CanMove(maze, playerPosition, currentDirection)){
-                        const GridPosition nextPosition =
+                        playerPosition =
                             GetNextPosition(playerPosition, currentDirection);
 
-                        playerDirection = {
-                            nextPosition.row - playerPosition.row,
-                            nextPosition.col - playerPosition.col
-                        };
-
-                        playerPosition = nextPosition;
                         movementCooldown = MOVE_DELAY_TICKS;
-
-                        char& tile = maze[playerPosition.row][playerPosition.col];
-
-                        if (tile == '.'){
-                            tile = ' ';
-                            score += PELLET_POINTS;
-                            --pelletsRemaining;
-
-                            std::cout << "Score: " << score << " | Pellets remaining: " << pelletsRemaining << "\n";
-                        }
                     }
-                }
-
-                if (pelletsRemaining == 0){
-                    won = true;
-                    currentDirection = Direction::None;
-                    requestedDirection = Direction::None;
-
-                    redraw = true;
-                    break;
                 }
 
                 for (Ghost& ghost : ghosts) {
@@ -438,7 +417,7 @@ int main()
                             {0, 1}   // Right
                         };
 
-                        const GridPosition targetTile = getGhostTarget(ghost, playerPosition, playerDirection);
+                        const GridPosition targetTile = getExtendedGhostTarget(ghost, ghosts[0], playerPosition, playerDirection, mazeRows);
 
                         GridPosition bestMove = ghost.position;
                         int shortestDistance = 999999;
@@ -489,9 +468,6 @@ int main()
                     playerPosition = playerSpawn;
                     playerDirection = {0, 1};
                     movementCooldown = MOVE_DELAY_TICKS;
-
-                    currentDirection = Direction::None;
-                    requestedDirection = Direction::None;
 
                     for (Ghost& ghost : ghosts) {
                         ghost.position = ghost.spawnPosition;
@@ -581,48 +557,6 @@ int main()
                 al_draw_filled_circle(ghostX + 4.0f, ghostY - 3.0f, 1.5f, al_map_rgb(20, 40, 200));
             }
 
-            const float hudY = mazeRows * TILE_SIZE;
-            const float windowWidth = mazeCols * TILE_SIZE;
-
-            al_draw_filled_rectangle(
-                0,
-                hudY,
-                windowWidth,
-                hudY + HUD_HEIGHT,
-                al_map_rgb(20, 20, 30)
-            );
-
-            al_draw_textf(
-                font,
-                al_map_rgb(255, 255, 255),
-                10,
-                hudY + 10,
-                0,
-                "Score: %d",
-                score
-            );
-
-            al_draw_textf(
-                font,
-                al_map_rgb(255, 255, 255),
-                windowWidth - 10,
-                hudY + 10,
-                ALLEGRO_ALIGN_RIGHT,
-                "Pellets: %d",
-                pelletsRemaining
-            );
-
-            if (won){
-                al_draw_text(
-                    font,
-                    al_map_rgb(255, 230, 0),
-                    windowWidth / 2.0f,
-                    hudY + 28,
-                    ALLEGRO_ALIGN_CENTER,
-                    "YOU WIN! Press Escape to exit."
-                );
-            }
-
             al_flip_display();
             redraw = false;
         }
@@ -630,9 +564,6 @@ int main()
 
     // Clean up.
     al_stop_timer(timer);
-    al_destroy_font(font);
-    al_shutdown_font_addon();
-    al_shutdown_primitives_addon();
     al_destroy_event_queue(eventQueue);
     al_destroy_timer(timer);
     al_destroy_display(display);

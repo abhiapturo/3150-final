@@ -10,4 +10,5 @@ x64/
 
 .vs/
 *.user
-*.suo
+*.suopacman
+.DS_Store
