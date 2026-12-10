@@ -359,24 +359,89 @@ void DrawMonster(
     }
 }
 
+void DrawStoneWall(float x, float y, float size, int row)
+{
+    const float edge = size * (3.0f / 32.0f);
+    const float centerY = y + size / 2.0f;
+
+    // Main stone surface.
+    al_draw_filled_rectangle(
+        x, y, x + size, y + size,
+        al_map_rgb(128, 125, 118)
+    );
+
+    // Top highlight.
+    al_draw_filled_rectangle(
+        x, y, x + size, y + edge,
+        al_map_rgb(172, 169, 162)
+    );
+
+    // Left highlight.
+    al_draw_filled_rectangle(
+        x, y, x + edge, y + size,
+        al_map_rgb(160, 157, 150)
+    );
+
+    // Bottom shadow.
+    al_draw_filled_rectangle(
+        x, y + size - edge, x + size, y + size,
+        al_map_rgb(76, 74, 70)
+    );
+
+    // Right shadow.
+    al_draw_filled_rectangle(
+        x + size - edge, y, x + size, y + size,
+        al_map_rgb(84, 82, 78)
+    );
+
+    // Horizontal mortar line.
+    al_draw_line(
+        x + edge, centerY,
+        x + size - edge, centerY,
+        al_map_rgb(92, 90, 86),
+        1.5f
+    );
+
+    // Alternate the upper vertical joint by row.
+    const float jointX =
+        x + size * (row % 2 == 0 ? 0.35f : 0.65f);
+
+    al_draw_line(
+        jointX, y + edge,
+        jointX, centerY,
+        al_map_rgb(92, 90, 86),
+        1.5f
+    );
+}
+
 int main()
 {
     constexpr int TILE_SIZE = 32;
     constexpr int HUD_HEIGHT = 48;
 
     std::vector<std::string> maze = {
-    "###############",
-    "#P............#",
-    "#.###.###.###.#",
-    "#.............#",
-    "#.###.#.#.###.#",
-    "#.....#.#.....#",
-    "###.#.....#.###",
-    "#...#GGGG.#...#",
-    "#.###.###.###.#",
-    "#O...........O#",
-    "###############"
-    };
+    "#####################",
+    "#O........#........O#",
+    "#.###.###.#.###.###.#",
+    "#.# #.#.......#.# #.#",
+    "#.###.#.#####.#.###.#",
+    "#...................#",
+    "#.###.#.#####.#.###.#",
+    "#.....#...#...#.....#",
+    "#####.### # ###.#####",
+    "#.......#G G#.......#",
+    "#.#####.#####.#####.#",
+    "#.......G   G.......#",
+    "#.#####.#####.#####.#",
+    "#.........#.........#",
+    "#.###.###.#.###.###.#",
+    "#...#.....P.....#...#",
+    "###.#.#.#####.#.#.###",
+    "#.....#...#...#.....#",
+    "#.#######.#.#######.#",
+    "#O.................O#",
+    "#####################"
+};
 
     const int mazeRows = static_cast<int>(maze.size());
     const int mazeCols = static_cast<int>(maze[0].size());
@@ -887,13 +952,7 @@ int main()
                     const float centerY = y + TILE_SIZE / 2.0f;
 
                     if (maze[row][col] == '#'){
-                        al_draw_filled_rectangle(
-                            x,
-                            y,
-                            x + TILE_SIZE,
-                            y + TILE_SIZE,
-                            al_map_rgb(30, 60, 220)
-                        );
+                        DrawStoneWall(x, y, TILE_SIZE, row);
                     }
                     else if (maze[row][col] == '.'){
                         al_draw_filled_circle(
