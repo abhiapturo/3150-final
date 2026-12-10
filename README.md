@@ -60,7 +60,7 @@ Repeat this command whenever you open a new terminal.
 ### 2. Compile
 
 ```powershell
-& "C:\msys64\ucrt64\bin\g++.exe" -std=c++17 -Wall -Wextra -g src/main.cpp -o pacman.exe -lallegro_primitives -lallegro_acodec -lallegro_audio -lallegro
+& "C:\msys64\ucrt64\bin\g++.exe" -std=c++17 -Wall -Wextra -g src/main.cpp -o pacman.exe -lallegro_font -lallegro_primitives -lallegro_acodec -lallegro_audio -lallegro
 ```
 
 The executable is created as `pacman.exe` in the project root.
