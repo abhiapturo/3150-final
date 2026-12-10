@@ -21,6 +21,14 @@ enum class Direction
     Right
 };
 
+enum class GameState
+{
+    Start,
+    Playing,
+    Won,
+    GameOver
+};
+
 // Return the neighboring tile in the given direction.
 GridPosition GetNextPosition(
     GridPosition position,
@@ -94,6 +102,7 @@ struct Ghost {
     ALLEGRO_COLOR color;
     GhostPersonality personality;
     int movementCooldown = 0;
+    int respawnTicks = 0;
 };
 
 int manhattanDistance(GridPosition a, GridPosition b) {
@@ -150,6 +159,206 @@ GridPosition getExtendedGhostTarget(
     return getGhostTarget(ghost, playerPosition, playerDirection);
 }
 
+void DrawSword(float x, float y, float size)
+{
+    const float s = size / 32.0f;
+
+    const ALLEGRO_COLOR silver = al_map_rgb(190, 210, 235);
+    const ALLEGRO_COLOR highlight = al_map_rgb(245, 250, 255);
+    const ALLEGRO_COLOR gold = al_map_rgb(230, 180, 50);
+    const ALLEGRO_COLOR leather = al_map_rgb(125, 65, 35);
+
+    // Handle
+    al_draw_filled_rectangle(
+        x - 2.0f*s, y + 4.0f*s,
+        x + 2.0f*s, y + 11.0f*s,
+        leather
+    );
+
+    // Blade shaft: left/top corner, then right/bottom corner.
+    al_draw_filled_rectangle(
+        x - 3.0f*s, y - 9.0f*s,
+        x + 3.0f*s, y + 3.0f*s,
+        silver
+    );
+
+    // Pointed tip
+    al_draw_filled_triangle(
+        x - 3.0f*s, y - 9.0f*s,
+        x + 3.0f*s, y - 9.0f*s,
+        x,          y - 14.0f*s,
+        silver
+    );
+
+    // Bright strip down the center of the blade
+    al_draw_filled_rectangle(
+        x - 0.8f*s, y - 9.0f*s,
+        x + 0.8f*s, y + 2.0f*s,
+        highlight
+    );
+
+    // Crossguard, drawn over the blade and handle
+    al_draw_filled_rectangle(
+        x - 7.0f*s, y + 2.0f*s,
+        x + 7.0f*s, y + 5.0f*s,
+        gold
+    );
+
+    // Pommel
+    al_draw_filled_circle(
+        x, y + 12.0f*s, 2.5f*s,
+        gold
+    );
+}
+
+void DrawKnight(float x, float y, float size, bool powered)
+{
+    const float s = size / 32.0f;
+
+    // Cape
+    al_draw_filled_triangle(
+        x, y - 6*s,
+        x - 11*s, y + 12*s,
+        x + 10*s, y + 12*s,
+        al_map_rgb(155, 35, 45)
+    );
+
+    // Boots
+    al_draw_filled_rectangle(
+        x - 6*s, y + 7*s,
+        x - 1*s, y + 13*s,
+        al_map_rgb(65, 65, 80)
+    );
+
+    al_draw_filled_rectangle(
+        x + 1*s, y + 7*s,
+        x + 6*s, y + 13*s,
+        al_map_rgb(65, 65, 80)
+    );
+
+    // Chest armor
+    al_draw_filled_rectangle(
+        x - 7*s, y - 2*s,
+        x + 7*s, y + 8*s,
+        al_map_rgb(155, 170, 195)
+    );
+
+    // Helmet
+    al_draw_filled_rectangle(
+        x - 7*s, y - 12*s,
+        x + 7*s, y - 1*s,
+        al_map_rgb(205, 215, 230)
+    );
+
+    // Visor
+    al_draw_filled_rectangle(
+        x - 5*s, y - 8*s,
+        x + 5*s, y - 5*s,
+        al_map_rgb(30, 35, 50)
+    );
+
+    // Shield
+    al_draw_filled_rectangle(
+        x - 12*s, y,
+        x - 6*s, y + 7*s,
+        al_map_rgb(45, 90, 180)
+    );
+
+    al_draw_filled_triangle(
+        x - 12*s, y + 7*s,
+        x - 6*s, y + 7*s,
+        x - 9*s, y + 11*s,
+        al_map_rgb(45, 90, 180)
+    );
+
+    // Visible sword while powered.
+    if (powered)
+    {
+        DrawSword(x + 10*s, y, size * 0.65f);
+    }
+}
+
+void DrawMonster(
+    float x,
+    float y,
+    float size,
+    ALLEGRO_COLOR color,
+    bool frightened)
+{
+    const float s = size / 32.0f;
+
+    // Horns
+    al_draw_filled_triangle(
+        x - 10*s, y - 4*s,
+        x - 12*s, y - 13*s,
+        x - 3*s, y - 8*s,
+        al_map_rgb(235, 220, 175)
+    );
+
+    al_draw_filled_triangle(
+        x + 10*s, y - 4*s,
+        x + 12*s, y - 13*s,
+        x + 3*s, y - 8*s,
+        al_map_rgb(235, 220, 175)
+    );
+
+    // Head and body
+    al_draw_filled_circle(x, y, 11*s, color);
+
+    // Feet
+    al_draw_filled_rectangle(
+        x - 9*s, y + 6*s,
+        x - 3*s, y + 12*s,
+        color
+    );
+
+    al_draw_filled_rectangle(
+        x + 3*s, y + 6*s,
+        x + 9*s, y + 12*s,
+        color
+    );
+
+    // Eyes
+    al_draw_filled_circle(
+        x - 4*s, y - 3*s, 3*s,
+        al_map_rgb(255, 255, 255)
+    );
+
+    al_draw_filled_circle(
+        x + 4*s, y - 3*s, 3*s,
+        al_map_rgb(255, 255, 255)
+    );
+
+    al_draw_filled_circle(
+        x - 4*s, y - 3*s, 1.3f*s,
+        al_map_rgb(20, 20, 30)
+    );
+
+    al_draw_filled_circle(
+        x + 4*s, y - 3*s, 1.3f*s,
+        al_map_rgb(20, 20, 30)
+    );
+
+    if (frightened)
+    {
+        // Open mouth while fleeing.
+        al_draw_filled_circle(
+            x, y + 5*s, 3*s,
+            al_map_rgb(25, 25, 40)
+        );
+    }
+    else
+    {
+        // Fang
+        al_draw_filled_triangle(
+            x - 3*s, y + 3*s,
+            x + 3*s, y + 3*s,
+            x, y + 8*s,
+            al_map_rgb(255, 255, 240)
+        );
+    }
+}
+
 int main()
 {
     constexpr int TILE_SIZE = 32;
@@ -165,7 +374,7 @@ int main()
     "###.#.....#.###",
     "#...#GGGG.#...#",
     "#.###.###.###.#",
-    "#.............#",
+    "#O...........O#",
     "###############"
     };
 
@@ -204,7 +413,7 @@ int main()
                 ghostSpawns.push_back({row, col});
                 tile = ' ';
             }
-            else if (tile == '.'){
+            else if (tile == '.' || tile == 'O'){
                 ++pelletsRemaining;
             }
         }
@@ -214,6 +423,22 @@ int main()
         std::cerr << "Maze needs exactly one player spawn and at least four ghost spawns";
         return -1;
     }
+
+    const std::vector<std::string> initialMaze = maze;
+    const int initialPelletCount = pelletsRemaining;
+
+    constexpr int STARTING_LIVES = 3;
+    constexpr int POWER_PELLET_POINTS = 50;
+    constexpr int GHOST_POINTS = 200;
+
+    // The timer runs at 60 updates/sec
+    constexpr int FRIGHTENED_DURATION_TICKS = 6 * 60;
+    constexpr int GHOST_RESPAWN_TICKS = 2 * 60;
+
+    int lives = STARTING_LIVES;
+    int frightenedTicks = 0;
+
+    GameState gameState = GameState::Start;
 
     std::cout << "Maze dimensions: "
           << mazeRows << " rows x "
@@ -302,6 +527,77 @@ int main()
         {ghostSpawns[3], ghostSpawns[3], ghostSpawns[3], al_map_rgb(255, 165, 0),   GhostPersonality::Orange,  0}
     };
 
+    auto resetPositions = [&]()
+    {
+        playerPosition = playerSpawn;
+        playerDirection = {0, 1};
+
+        currentDirection = Direction::None;
+        requestedDirection = Direction::None;
+        movementCooldown = MOVE_DELAY_TICKS;
+
+        frightenedTicks = 0;
+
+        for (Ghost& ghost : ghosts){
+            ghost.position = ghost.spawnPosition;
+            ghost.previousPosition = ghost.spawnPosition;
+            ghost.movementCooldown = GHOST_MOVE_DELAY_TICKS;
+            ghost.respawnTicks = 0;
+        }
+    };
+
+    // Start a whole new game
+    auto startNewGame = [&](){
+        maze = initialMaze;
+        pelletsRemaining = initialPelletCount;
+        score = 0;
+        lives = STARTING_LIVES;
+
+        resetPositions();
+
+        gameState = pelletsRemaining == 0
+            ? GameState::Won
+            : GameState::Playing;
+    };
+
+    auto resolveCollisions = [&]() -> bool {
+        for (Ghost& ghost : ghosts){
+            if (ghost.respawnTicks > 0){
+                continue;
+            }
+
+            const bool touching = 
+                playerPosition.row == ghost.position.row &&
+                playerPosition.col == ghost.position.col;
+
+            if (!touching){
+                continue;
+            }
+
+            if (frightenedTicks > 0){
+                score += GHOST_POINTS;
+
+                ghost.position = ghost.spawnPosition;
+                ghost.previousPosition = ghost.spawnPosition;
+                ghost.movementCooldown = GHOST_MOVE_DELAY_TICKS;
+                ghost.respawnTicks = GHOST_RESPAWN_TICKS;
+            }
+            else
+            {
+                --lives;
+                resetPositions();
+
+                if (lives == 0){
+                    gameState = GameState::GameOver;
+                }
+
+                return true;
+            }
+        }
+
+        return false;
+    };
+
     // Create window, timer, queue
     ALLEGRO_DISPLAY* display = al_create_display(mazeCols * TILE_SIZE, mazeRows * TILE_SIZE + HUD_HEIGHT);
     ALLEGRO_TIMER* timer = al_create_timer(1.0 / 60.0);
@@ -354,7 +650,6 @@ int main()
     // Track game state and which keys are held
     bool running = true;
     bool redraw = true;
-    bool won = (pelletsRemaining == 0);
 
     // Timer events begin only after this call
     al_start_timer(timer);
@@ -373,28 +668,46 @@ int main()
 
             case ALLEGRO_EVENT_KEY_DOWN:
             {
-                switch (event.keyboard.keycode){
-                    case ALLEGRO_KEY_UP:
-                        requestedDirection = Direction::Up;
-                        break;
+                const int key = event.keyboard.keycode;
 
-                    case ALLEGRO_KEY_DOWN:
-                        requestedDirection = Direction::Down;
-                        break;
-
-                    case ALLEGRO_KEY_LEFT:
-                        requestedDirection = Direction::Left;
-                        break;
-
-                    case ALLEGRO_KEY_RIGHT:
-                        requestedDirection = Direction::Right;
-                        break;
-
-                    case ALLEGRO_KEY_ESCAPE:
-                        running = false;
-                        break;
+                if (key == ALLEGRO_KEY_ESCAPE){
+                    running = false;
+                    break;
                 }
 
+                if (gameState == GameState::Start){
+                    if (key == ALLEGRO_KEY_ENTER){
+                        startNewGame();
+                    }
+                }
+                else if (gameState == GameState::Won || gameState == GameState::GameOver){
+                    if (key == ALLEGRO_KEY_R){
+                        startNewGame();
+                    }
+                }
+                else
+                {
+                    switch (key)
+                    {
+                        case ALLEGRO_KEY_UP:
+                            requestedDirection = Direction::Up;
+                            break;
+                        
+                        case ALLEGRO_KEY_DOWN:
+                            requestedDirection = Direction::Down;
+                            break;
+
+                        case ALLEGRO_KEY_LEFT:
+                            requestedDirection = Direction::Left;
+                            break;
+
+                        case ALLEGRO_KEY_RIGHT:
+                            requestedDirection = Direction::Right;
+                            break;
+                    }
+                }
+
+                redraw = true;
                 break;
             }
 
@@ -408,8 +721,23 @@ int main()
 
             case ALLEGRO_EVENT_TIMER:
             {
-                if (won){
-                    redraw = true;
+                redraw = true;
+
+                if (gameState != GameState::Playing){
+                    break;
+                }
+
+                if (frightenedTicks > 0){
+                    --frightenedTicks;
+                }
+
+                for (Ghost& ghost : ghosts){
+                    if (ghost.respawnTicks > 0){
+                        --ghost.respawnTicks;
+                    }
+                }
+
+                if (resolveCollisions()){
                     break;
                 }
 
@@ -420,14 +748,11 @@ int main()
                 if (movementCooldown == 0){
                     if (CanMove(maze, playerPosition, requestedDirection)){
                         currentDirection = requestedDirection;
-
-                        // Queued turn possible
                         requestedDirection = Direction::None;
                     }
 
                     if (CanMove(maze, playerPosition, currentDirection)){
-                        const GridPosition nextPosition =
-                            GetNextPosition(playerPosition, currentDirection);
+                        const GridPosition nextPosition = GetNextPosition(playerPosition, currentDirection);
 
                         playerDirection = {
                             nextPosition.row - playerPosition.row,
@@ -443,97 +768,105 @@ int main()
                             tile = ' ';
                             score += PELLET_POINTS;
                             --pelletsRemaining;
+                        }
+                        else if (tile == 'O'){
+                            tile = ' ';
+                            score += POWER_PELLET_POINTS;
+                            --pelletsRemaining;
 
-                            std::cout << "Score: " << score
-                                      << " | Pellets remaining: "
-                                      << pelletsRemaining << '\n';
+                            // Another power pellet should refresh the frightened durection
+                            frightenedTicks = FRIGHTENED_DURATION_TICKS;
                         }
                     }
                 }
 
                 if (pelletsRemaining == 0){
-                    won = true;
+                    gameState = GameState::Won;
                     currentDirection = Direction::None;
                     requestedDirection = Direction::None;
-
-                    redraw = true;
                     break;
                 }
 
-                for (Ghost& ghost : ghosts) {
+                if (resolveCollisions()){
+                    break;
+                }
+
+                for (Ghost& ghost : ghosts){
+                    if (ghost.respawnTicks > 0){
+                        continue;
+                    }
+
                     if (ghost.movementCooldown > 0){
                         --ghost.movementCooldown;
                     }
 
-                    if (ghost.movementCooldown == 0){
+                    if (ghost.movementCooldown != 0){
+                        continue;
+                    }
 
-                        const GridPosition directions[4] = {
-                            {-1, 0}, // Up
-                            {1, 0},  // Down
-                            {0, -1}, // Left
-                            {0, 1}   // Right
+                    const GridPosition directions[4] = {
+                        {-1, 0},
+                        {1, 0},
+                        {0, -1},
+                        {0, 1}
+                    };
+
+                    const bool frightened = frightenedTicks > 0;
+
+                    const GridPosition targetTile = frightened
+                        ? playerPosition
+                        : getGhostTarget(ghost, playerPosition, playerDirection);
+                    
+                    GridPosition bestMove = ghost.position;
+                    int bestDistance = 0;
+                    bool foundMove = false;
+
+                    for (const GridPosition& direction : directions){
+                        const GridPosition candidate {
+                            ghost.position.row + direction.row,
+                            ghost.position.col + direction.col
                         };
 
-                        const GridPosition targetTile = getExtendedGhostTarget(ghost, ghosts[0], playerPosition, playerDirection, mazeRows);
+                        const bool insideMaze = 
+                            candidate.row >= 0 && candidate.row < mazeRows &&
+                            candidate.col >= 0 && candidate.col < mazeCols;
 
-                        GridPosition bestMove = ghost.position;
-                        int shortestDistance = 999999;
-                        bool foundForwardMove = false;
-
-                        for (const GridPosition& dir : directions) {
-                            GridPosition candidate {
-                                ghost.position.row + dir.row,
-                                ghost.position.col + dir.col
-                            };
-                            
-                            const bool insideMaze = candidate.row >= 0 && candidate.row < mazeRows &&
-                                                    candidate.col >= 0 && candidate.col < mazeCols;
-                            const bool isWall = !insideMaze || maze[candidate.row][candidate.col] == '#';
-                            const bool isBacktrack = (candidate.row == ghost.previousPosition.row &&
-                                                      candidate.col == ghost.previousPosition.col);
-
-                            if (!isWall && !isBacktrack) {
-                                int dist = manhattanDistance(candidate, targetTile);
-                                if (dist < shortestDistance) {
-                                    shortestDistance = dist;
-                                    bestMove = candidate;
-                                    foundForwardMove = true;
-                                }
-                            }    
+                        if (!insideMaze || maze[candidate.row][candidate.col] == '#'){
+                            continue;
                         }
 
-                        if (!foundForwardMove) {
-                            bestMove = ghost.previousPosition;
+                        const bool backtracking =
+                            candidate.row == ghost.previousPosition.row &&
+                            candidate.col == ghost.previousPosition.col;
+
+                        if (backtracking){
+                            continue;
                         }
-                        ghost.previousPosition = ghost.position;
-                        ghost.position = bestMove;
-                        ghost.movementCooldown = GHOST_MOVE_DELAY_TICKS;
+
+                        const int distance = manhattanDistance(candidate, targetTile);
+
+                        const bool betterMove = !foundMove || (frightened && distance > bestDistance) || (!frightened && distance < bestDistance);
+
+                        if (betterMove){
+                            bestMove = candidate;
+                            bestDistance = distance;
+                            foundMove = true;
+                        }
                     }
+
+                    if (!foundMove){
+                        bestMove = ghost.previousPosition;
+                    }
+
+                    ghost.previousPosition = ghost.position;
+                    ghost.position = bestMove;
+
+                    ghost.movementCooldown = frightened
+                        ? GHOST_MOVE_DELAY_TICKS * 2
+                        : GHOST_MOVE_DELAY_TICKS;
                 }
 
-                bool caught = false;
-                for (const Ghost& ghost : ghosts) {
-                    if (playerPosition.row == ghost.position.row &&
-                        playerPosition.col == ghost.position.col) {
-                        caught = true;
-                        break;
-                    }
-                }
-
-                if (caught) {
-                    std::cout << "Caught by a ghost!\n";
-                    playerPosition = playerSpawn;
-                    playerDirection = {0, 1};
-                    movementCooldown = MOVE_DELAY_TICKS;
-
-                    for (Ghost& ghost : ghosts) {
-                        ghost.position = ghost.spawnPosition;
-                        ghost.previousPosition = ghost.spawnPosition;
-                        ghost.movementCooldown = GHOST_MOVE_DELAY_TICKS;
-                    }
-                }
-
-                redraw = true;
+                resolveCollisions();
                 break;
             }
         }
@@ -566,9 +899,18 @@ int main()
                         al_draw_filled_circle(
                             centerX,
                             centerY,
-                            3.0f,
-                            al_map_rgb(255, 255, 255)
+                            4.0f,
+                            al_map_rgb(240, 185, 35)
                         );
+
+                        al_draw_filled_rectangle(
+                            centerX - 0.7f, centerY - 2.5f,
+                            centerX + 0.7f, centerY + 2.5f,
+                            al_map_rgb(255, 240, 150)
+                        );
+                    }
+                    else if(maze[row][col] == 'O'){
+                        DrawSword(centerX, centerY, TILE_SIZE);
                     }
                     // if Empty, the path can remain black
                 }
@@ -578,40 +920,36 @@ int main()
 
             const float playerY = playerPosition.row * TILE_SIZE + TILE_SIZE / 2.0f;
 
-            // Pacman's head
-            al_draw_filled_circle(
+            // Draw the Knight character
+            DrawKnight(
                 playerX,
                 playerY,
-                TILE_SIZE * 0.38f,
-                al_map_rgb(255, 230, 0)
-            );
-
-            // Pacman's mouth
-            al_draw_filled_triangle(
-                playerX,
-                playerY,
-                playerX + TILE_SIZE * 0.45f,
-                playerY - TILE_SIZE * 0.22f,
-                playerX + TILE_SIZE * 0.45f,
-                playerY + TILE_SIZE * 0.22f,
-                al_map_rgb(0, 0, 0)
+                TILE_SIZE,
+                frightenedTicks > 0
             );
 
             for (const Ghost& ghost : ghosts) {
                 const float ghostX = ghost.position.col * TILE_SIZE + TILE_SIZE / 2.0f;
                 const float ghostY = ghost.position.row * TILE_SIZE + TILE_SIZE / 2.0f;
 
-                al_draw_filled_circle(
+                const bool inactive = ghost.respawnTicks > 0;
+                const bool frightened = frightenedTicks > 0 && !inactive;
+
+                const ALLEGRO_COLOR monsterColor = 
+                    inactive
+                        ? al_map_rgb(100, 100, 100)
+                        : frightened
+                            ? al_map_rgb(50, 80, 255)
+                            : ghost.color;
+
+                DrawMonster(
                     ghostX,
                     ghostY,
-                    TILE_SIZE * 0.38f,
-                    ghost.color
+                    TILE_SIZE,
+                    monsterColor,
+                    frightened
                 );
 
-                al_draw_filled_circle(ghostX - 4.0f, ghostY - 3.0f, 3.0f, al_map_rgb(255, 255, 255));
-                al_draw_filled_circle(ghostX + 4.0f, ghostY - 3.0f, 3.0f, al_map_rgb(255, 255, 255));
-                al_draw_filled_circle(ghostX - 4.0f, ghostY - 3.0f, 1.5f, al_map_rgb(20, 40, 200));
-                al_draw_filled_circle(ghostX + 4.0f, ghostY - 3.0f, 1.5f, al_map_rgb(20, 40, 200));
             }
 
             const float hudY = mazeRows * TILE_SIZE;
@@ -631,8 +969,9 @@ int main()
                 10,
                 hudY + 10,
                 0,
-                "Score: %d",
-                score
+                "Score: %d  Lives: %d",
+                score,
+                lives
             );
 
             al_draw_textf(
@@ -645,15 +984,72 @@ int main()
                 pelletsRemaining
             );
 
-            if (won)
-            {
+            if (gameState == GameState::Playing && frightenedTicks > 0){
+                al_draw_textf(
+                    font,
+                    al_map_rgb(120, 170, 255),
+                    10,
+                    hudY + 28,
+                    0,
+                    "Power: %.1f seconds",
+                    frightenedTicks / 60.0
+                );
+            }
+
+            if (gameState != GameState::Playing){
+                const float centerX = windowWidth / 2.0f;
+                const float centerY = mazeRows * TILE_SIZE / 2.0f;
+
+                al_draw_filled_rectangle(
+                    20,
+                    centerY - 45,
+                    windowWidth - 20,
+                    centerY + 45,
+                    al_map_rgb(15, 15, 25)
+                );
+
+                const char* title = "";
+                const char* instruction = "";
+
+                if (gameState == GameState::Start){
+                    title = "PACMAN";
+                    instruction = "Press ENTER to start";
+                }
+                else if (gameState == GameState::Won){
+                    title = "YOU WIN!";
+                    instruction = "Press R to restart";
+                }
+                else
+                {
+                    title = "GAME OVER!";
+                    instruction = "Press R to restart";
+                }
+
                 al_draw_text(
                     font,
                     al_map_rgb(255, 230, 0),
-                    windowWidth / 2.0f,
-                    hudY + 28,
+                    centerX,
+                    centerY - 30,
                     ALLEGRO_ALIGN_CENTER,
-                    "YOU WIN! Press Escape to exit."
+                    title
+                );
+
+                al_draw_text(
+                    font,
+                    al_map_rgb(255, 255, 255),
+                    centerX,
+                    centerY,
+                    ALLEGRO_ALIGN_CENTER,
+                    instruction
+                );
+
+                al_draw_text(
+                    font,
+                    al_map_rgb(180, 180, 180),
+                    centerX,
+                    centerY + 20,
+                    ALLEGRO_ALIGN_CENTER,
+                    "Escape to exit"
                 );
             }
 
