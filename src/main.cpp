@@ -438,7 +438,7 @@ int main()
                     movementCooldown = MOVE_DELAY_TICKS;
 
                     currentDirection = Direction::None;
-                    requrestedDirection = Direction::None;
+                    requestedDirection = Direction::None;
 
                     for (Ghost& ghost : ghosts) {
                         ghost.position = ghost.spawnPosition;
