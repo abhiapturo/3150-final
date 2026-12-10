@@ -292,7 +292,6 @@ int main()
     // Track game state and which keys are held
     bool running = true;
     bool redraw = true;
-    bool keys[ALLEGRO_KEY_MAX] = {};
 
     // Timer events begin only after this call
     al_start_timer(timer);
@@ -359,9 +358,15 @@ int main()
                     }
 
                     if (CanMove(maze, playerPosition, currentDirection)){
-                        playerPosition =
+                        const GridPosition nextPosition =
                             GetNextPosition(playerPosition, currentDirection);
 
+                        playerDirection = {
+                            nextPosition.row - playerPosition.row,
+                            nextPosition.col - playerPosition.col
+                        };
+
+                        playerPosition = nextPosition;
                         movementCooldown = MOVE_DELAY_TICKS;
                     }
                 }
@@ -431,6 +436,9 @@ int main()
                     playerPosition = playerSpawn;
                     playerDirection = {0, 1};
                     movementCooldown = MOVE_DELAY_TICKS;
+
+                    currentDirection = Direction::None;
+                    requrestedDirection = Direction::None;
 
                     for (Ghost& ghost : ghosts) {
                         ghost.position = ghost.spawnPosition;
