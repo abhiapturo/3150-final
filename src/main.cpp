@@ -3,11 +3,116 @@
 #include <iostream>
 #include <string>
 #include <vector>
+#include <allegro5/allegro_audio.h>
+#include <allegro5/allegro_acodec.h>
 
 struct GridPosition {
     int row;
     int col;
 };
+
+enum class Direction
+{
+    None,
+    Up,
+    Down,
+    Left,
+    Right
+};
+
+// Return the neighboring tile in the given direction.
+GridPosition GetNextPosition(
+    GridPosition position,
+    Direction direction)
+{
+    switch (direction)
+    {
+        case Direction::Up:
+            --position.row;
+            break;
+
+        case Direction::Down:
+            ++position.row;
+            break;
+
+        case Direction::Left:
+            --position.col;
+            break;
+
+        case Direction::Right:
+            ++position.col;
+            break;
+
+        case Direction::None:
+            break;
+    }
+
+    return position;
+}
+
+// Check boundaries before accessing the destination tile.
+bool CanMove(
+    const std::vector<std::string>& maze,
+    GridPosition position,
+    Direction direction)
+{
+    if (direction == Direction::None)
+    {
+        return false;
+    }
+
+    const GridPosition next =
+        GetNextPosition(position, direction);
+
+    if (next.row < 0 ||
+        next.row >= static_cast<int>(maze.size()))
+    {
+        return false;
+    }
+
+    if (next.col < 0 ||
+        next.col >= static_cast<int>(maze[next.row].size()))
+    {
+        return false;
+    }
+
+    return maze[next.row][next.col] != '#';
+}
+
+enum class GhostPersonality {
+    Red,
+    Pink
+};
+
+struct Ghost {
+    GridPosition spawnPosition;
+    GridPosition position;
+    GridPosition previousPosition;
+    ALLEGRO_COLOR color;
+    GhostPersonality personality;
+    int movementCooldown = 0;
+};
+
+int manhattanDistance(GridPosition a, GridPosition b) {
+    return std::abs(a.row - b.row) + std::abs(a.col - b.col);
+}
+
+GridPosition getGhostTarget(
+    const Ghost& ghost,
+    GridPosition playerPosition,
+    GridPosition playerDirection
+) {
+    if (ghost.personality == GhostPersonality::Pink) {
+        // Aim 4 tiles ahead of Pacman's current facing direction
+        return {
+            playerPosition.row + playerDirection.row * 4,
+            playerPosition.col + playerDirection.col * 4
+        };
+    }
+
+    // Red targets Pacman's exact tile
+    return playerPosition;
+}
 
 int main()
 {
@@ -21,7 +126,7 @@ int main()
     "#.###.#.#.###.#",
     "#.....#.#.....#",
     "###.#.....#.###",
-    "#...#.G...#...#",
+    "#...#.G.G.#...#",
     "#.###.###.###.#",
     "#.............#",
     "###############"
@@ -65,8 +170,8 @@ int main()
         }
     }
 
-    if (playerSpawnCount != 1 || ghostSpawns.empty()){
-        std::cerr << "Maze needs exactly one player spawn and one ghost spawn";
+    if (playerSpawnCount != 1 || ghostSpawns.size() < 2){
+        std::cerr << "Maze needs exactly one player spawn and at least two ghost spawns";
         return -1;
     }
 
@@ -84,10 +189,16 @@ int main()
     // Current position should change as the player moves
     // The original spawn position should remain unchanged
     GridPosition playerPosition = playerSpawn;
+    GridPosition playerDirection{0, 1};
+
+    Direction currentDirection = Direction::None;
+    Direction requestedDirection = Direction::None;
 
     // Minimum number of ticks between moves
     constexpr int MOVE_DELAY_TICKS = 8;
     int movementCooldown = 0;
+
+    constexpr int GHOST_MOVE_DELAY_TICKS = 14;
 
     // initialize Allegro
     if (!al_init())
@@ -111,6 +222,43 @@ int main()
         al_uninstall_system();
         return 1;
     }
+
+    // Initialize audio and codec addons
+    if (!al_install_audio()) {
+        std::cerr << "Failed to initialize audio!\n";
+        al_uninstall_system();
+        return 1;
+    }
+
+    if (!al_init_acodec_addon()) {
+        std::cerr << "Failed to initialize audio codecs!\n";
+        al_uninstall_audio();
+        al_uninstall_system();
+        return 1;
+    }
+
+    // Reserve 1 voice on the default mixer (increase this later if you add sound effects)
+    if (!al_reserve_samples(1)) {
+        std::cerr << "Failed to reserve audio samples!\n";
+        al_uninstall_audio();
+        al_uninstall_system();
+        return 1;
+    }
+
+    // Load background music (make sure music.ogg is in your working directory)
+    ALLEGRO_AUDIO_STREAM* bgm = al_load_audio_stream("src/music.ogg", 4, 2048);
+    if (!bgm) {
+        std::cerr << "Failed to load music.ogg!\n";
+    } else {
+        al_set_audio_stream_playmode(bgm, ALLEGRO_PLAYMODE_LOOP);
+        al_set_audio_stream_gain(bgm, 0.5f); // Volume: 0.0f (mute) to 1.0f (full)
+        al_attach_audio_stream_to_mixer(bgm, al_get_default_mixer());
+    }
+
+    std::vector<Ghost> ghosts = {
+        {ghostSpawns[0], ghostSpawns[0], ghostSpawns[0], al_map_rgb(255, 40, 40),   GhostPersonality::Red, 0},
+        {ghostSpawns[1], ghostSpawns[1], ghostSpawns[1], al_map_rgb(255, 184, 255), GhostPersonality::Pink,  0}
+    };
 
     // Create window, timer, queue
     ALLEGRO_DISPLAY* display = al_create_display(mazeCols * TILE_SIZE, mazeRows * TILE_SIZE);
@@ -163,49 +311,37 @@ int main()
 
             case ALLEGRO_EVENT_KEY_DOWN:
             {
-                const int key = event.keyboard.keycode;
+                switch (event.keyboard.keycode){
+                    case ALLEGRO_KEY_UP:
+                        requestedDirection = Direction::Up;
+                        break;
 
-                if (key >= 0 && key < ALLEGRO_KEY_MAX)
-                {
-                    keys[key] = true;
-                }
+                    case ALLEGRO_KEY_DOWN:
+                        requestedDirection = Direction::Down;
+                        break;
 
-                if (key == ALLEGRO_KEY_ESCAPE)
-                {
-                    running = false;
-                }
+                    case ALLEGRO_KEY_LEFT:
+                        requestedDirection = Direction::Left;
+                        break;
 
-                // Arrow-key input checks
-                if (key == ALLEGRO_KEY_UP)
-                    std::cout << "Up pressed\n";
-                else if (key == ALLEGRO_KEY_DOWN)
-                    std::cout << "Down pressed\n";
-                else if (key == ALLEGRO_KEY_LEFT)
-                    std::cout << "Left pressed\n";
-                else if (key == ALLEGRO_KEY_RIGHT)
-                    std::cout << "Right pressed\n";
+                    case ALLEGRO_KEY_RIGHT:
+                        requestedDirection = Direction::Right;
+                        break;
 
-                break;
-            }
-
-            case ALLEGRO_EVENT_KEY_UP:
-            {
-                const int key = event.keyboard.keycode;
-
-                if (key >= 0 && key < ALLEGRO_KEY_MAX)
-                {
-                    keys[key] = false;
+                    case ALLEGRO_KEY_ESCAPE:
+                        running = false;
+                        break;
                 }
 
                 break;
             }
+
 
             case ALLEGRO_EVENT_DISPLAY_SWITCH_OUT:
                 // Avoid stuck keys when switching to another window
-                for (bool& keyHeld : keys)
-                {
-                    keyHeld = false;
-                }
+                currentDirection = Direction::None;
+                requestedDirection = Direction::None;
+                movementCooldown = 0;
                 break;
 
             case ALLEGRO_EVENT_TIMER:
@@ -215,40 +351,91 @@ int main()
                 }
 
                 if (movementCooldown == 0){
-                    int nextRow = playerPosition.row;
-                    int nextCol = playerPosition.col;
-                    
-                    // Choose only one direction per update
-                    if (keys[ALLEGRO_KEY_UP]){
-                        --nextRow;
+                    if (CanMove(maze, playerPosition, requestedDirection)){
+                        currentDirection = requestedDirection;
+
+                        // Queued turn possible
+                        requestedDirection = Direction::None;
                     }
 
-                    else if (keys[ALLEGRO_KEY_DOWN]){
-                        ++nextRow;
-                    }
-
-                    else if (keys[ALLEGRO_KEY_LEFT]){
-                        --nextCol;
-                    }
-
-                    else if (keys[ALLEGRO_KEY_RIGHT]){
-                        ++nextCol;
-                    }
-
-                    const bool positionChanged = nextRow != playerPosition.row || nextCol != playerPosition.col;
-                    
-                    // Keep the player inside maze's boundaries
-                    const bool insideMaze = nextRow >= 0 && nextRow < mazeRows &&
-                                            nextCol >= 0 && nextCol < mazeCols;
-
-                    // Checks for wall tiles. If false, maze access will not be evaluated
-                    const bool isMovable = insideMaze && maze[nextRow][nextCol] != '#';
-                    
-                    if (positionChanged && isMovable){
-                        playerPosition.row = nextRow;
-                        playerPosition.col = nextCol;
+                    if (CanMove(maze, playerPosition, currentDirection)){
+                        playerPosition =
+                            GetNextPosition(playerPosition, currentDirection);
 
                         movementCooldown = MOVE_DELAY_TICKS;
+                    }
+                }
+
+                for (Ghost& ghost : ghosts) {
+                    if (ghost.movementCooldown > 0){
+                        --ghost.movementCooldown;
+                    }
+
+                    if (ghost.movementCooldown == 0){
+
+                        const GridPosition directions[4] = {
+                            {-1, 0}, // Up
+                            {1, 0},  // Down
+                            {0, -1}, // Left
+                            {0, 1}   // Right
+                        };
+
+                        const GridPosition targetTile = getGhostTarget(ghost, playerPosition, playerDirection);
+
+                        GridPosition bestMove = ghost.position;
+                        int shortestDistance = 999999;
+                        bool foundForwardMove = false;
+
+                        for (const GridPosition& dir : directions) {
+                            GridPosition candidate {
+                                ghost.position.row + dir.row,
+                                ghost.position.col + dir.col
+                            };
+                            
+                            const bool insideMaze = candidate.row >= 0 && candidate.row < mazeRows &&
+                                                    candidate.col >= 0 && candidate.col < mazeCols;
+                            const bool isWall = !insideMaze || maze[candidate.row][candidate.col] == '#';
+                            const bool isBacktrack = (candidate.row == ghost.previousPosition.row &&
+                                                      candidate.col == ghost.previousPosition.col);
+
+                            if (!isWall && !isBacktrack) {
+                                int dist = manhattanDistance(candidate, targetTile);
+                                if (dist < shortestDistance) {
+                                    shortestDistance = dist;
+                                    bestMove = candidate;
+                                    foundForwardMove = true;
+                                }
+                            }    
+                        }
+
+                        if (!foundForwardMove) {
+                            bestMove = ghost.previousPosition;
+                        }
+                        ghost.previousPosition = ghost.position;
+                        ghost.position = bestMove;
+                        ghost.movementCooldown = GHOST_MOVE_DELAY_TICKS;
+                    }
+                }
+
+                bool caught = false;
+                for (const Ghost& ghost : ghosts) {
+                    if (playerPosition.row == ghost.position.row &&
+                        playerPosition.col == ghost.position.col) {
+                        caught = true;
+                        break;
+                    }
+                }
+
+                if (caught) {
+                    std::cout << "Caught by a ghost!\n";
+                    playerPosition = playerSpawn;
+                    playerDirection = {0, 1};
+                    movementCooldown = MOVE_DELAY_TICKS;
+
+                    for (Ghost& ghost : ghosts) {
+                        ghost.position = ghost.spawnPosition;
+                        ghost.previousPosition = ghost.spawnPosition;
+                        ghost.movementCooldown = GHOST_MOVE_DELAY_TICKS;
                     }
                 }
 
@@ -316,16 +503,21 @@ int main()
                 al_map_rgb(0, 0, 0)
             );
 
-            for (const GridPosition& spawn : ghostSpawns){
-                const float ghostX = spawn.col * TILE_SIZE + TILE_SIZE / 2.0f;
-                const float ghostY = spawn.row * TILE_SIZE + TILE_SIZE / 2.0f;
+            for (const Ghost& ghost : ghosts) {
+                const float ghostX = ghost.position.col * TILE_SIZE + TILE_SIZE / 2.0f;
+                const float ghostY = ghost.position.row * TILE_SIZE + TILE_SIZE / 2.0f;
 
                 al_draw_filled_circle(
                     ghostX,
                     ghostY,
-                    TILE_SIZE * 0.35f,
-                    al_map_rgb(255, 60, 60)
+                    TILE_SIZE * 0.38f,
+                    ghost.color
                 );
+
+                al_draw_filled_circle(ghostX - 4.0f, ghostY - 3.0f, 3.0f, al_map_rgb(255, 255, 255));
+                al_draw_filled_circle(ghostX + 4.0f, ghostY - 3.0f, 3.0f, al_map_rgb(255, 255, 255));
+                al_draw_filled_circle(ghostX - 4.0f, ghostY - 3.0f, 1.5f, al_map_rgb(20, 40, 200));
+                al_draw_filled_circle(ghostX + 4.0f, ghostY - 3.0f, 1.5f, al_map_rgb(20, 40, 200));
             }
 
             al_flip_display();
@@ -338,6 +530,10 @@ int main()
     al_destroy_event_queue(eventQueue);
     al_destroy_timer(timer);
     al_destroy_display(display);
+    if (bgm) {
+    al_destroy_audio_stream(bgm);
+    }
+    al_uninstall_audio();
     al_uninstall_system();
 
     return 0;
